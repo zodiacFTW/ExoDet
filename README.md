@@ -1,8 +1,8 @@
 # ExoDet: exoplanet detection from photometric light curves
 
-A Python pipeline, driven by YAML configs, that looks for transiting exoplanets in NASA TESS light curves. It downloads photometry, preprocesses it, runs a Box Least Squares (BLS) search, builds ML representations, trains a classifier, and writes scientific reports.
+Config-driven Python code for finding transiting exoplanets in NASA TESS light curves. Stages cover photometry download, preprocessing, Box Least Squares (BLS) search, ML representations, training, inference, and scientific reports.
 
-This is my solo research copy of ExoDet. I built the stages from the problem statement through to a live run on real TESS SPOC PDCSAP data.
+This is my solo research copy. I took it from the problem statement through a live run on real TESS SPOC PDCSAP data.
 
 Status: working research pipeline. Data sources, preprocessing, TCE search, Fusion CNN+Transformer training, inference, and reporting are implemented.
 
@@ -27,7 +27,7 @@ Status: working research pipeline. Data sources, preprocessing, TCE search, Fusi
 
 A light curve is a time series of a star's brightness. When a planet crosses in front of its host, the flux drops on a regular period. That dip is a transit. Blind search still returns mostly non-planets: background eclipsing binaries, stellar variability, instrumental systematics, dusty occultations.
 
-What the pipeline does:
+Pipeline steps:
 
 1. Download real TESS photometry for a TIC (TESS Input Catalog) target.
 2. Clean and detrend the light curve.
@@ -37,29 +37,27 @@ What the pipeline does:
 
 ## Ideation
 
-Work started from a research question:
+I started from one question:
 
 > Can a single config-driven tool take a TIC ID, pull real NASA photometry, find transit-like signals, and score them with a hybrid neural network, without falling back to synthetic data?
 
-Constraints that followed:
+Rules I held to:
 
-- Real data only. The live run uses TESS SPOC 2-minute PDCSAP flux. The `auto` download backend was rejected because it silently fell back to synthetic curves.
-- Search first, then ML. BLS period, epoch, duration, and SDE stay first-class artifacts. The network vets candidates; it does not replace the search.
+- Real data only. The live run uses TESS SPOC 2-minute PDCSAP flux. I dropped the `auto` download backend after it silently fell back to synthetic curves.
+- Search first, then ML. BLS period, epoch, duration, and SDE stay first-class artifacts. The network scores candidates after BLS finds them.
 - Config-driven. Every stage is YAML plus the `exodet` CLI. Notebooks are not the source of truth.
-- Small labeled catalogs are for proving the pipeline. They are not a basis for claiming state-of-the-art planet recovery.
+- Small labeled catalogs prove the pipeline. They do not support state-of-the-art recovery claims.
 
 I picked 10 targets with known labels: confirmed planets and strong candidates on one side, documented false positives on the other (instrumental, variables, background EB, triple star, dusty occultation).
 
 ## Planning
-
-Work was sequenced as a pipeline, then run in that order.
 
 | Phase | Goal | Outcome |
 | ----- | ---- | ------- |
 | 1 | Define stages and CLI | `exodet update / train / evaluate / infer / report / benchmark / …` |
 | 2 | Incremental ingest | `exodet update` downloads → preprocess → BLS → representations → registry |
 | 3 | Real TESS wiring | Lightkurve + SPOC author filter, per-sector download, skip MAST 404s |
-| 4 | Labeled catalog | 10 TICs split into positive / negative CSVs (label column is **not** auto-read; two update passes set `labeling.default_label`) |
+| 4 | Labeled catalog | 10 TICs split into positive / negative CSVs (label column is not auto-read; two update passes set `labeling.default_label`) |
 | 5 | Representations | Global view 2001 bins, local view 401 bins, 33 physics features, existing feature scaler reused at inference |
 | 6 | Models | Sklearn baselines + Fusion CNN+Transformer+physics |
 | 7 | Live E2E | 9/10 TICs processed, 40 ML samples, fusion trained 15 epochs on Apple MPS |
@@ -91,7 +89,7 @@ ExoDet is a package (`src/exodet`) with a registry of pluggable components. YAML
 | Report | `exodet report` | Per-candidate JSON / PDF / CSV / figures |
 | Benchmark | `exodet benchmark` | Baseline comparison (portable process metrics) |
 
-Artifacts land in experiment subdirectories, not the parent folder. After training, look in `outputs/checkpoints/<experiment_name>/` (for example `fusion_research_v1/last.pt`). If `outputs/checkpoints/` looks empty, that is usually the subdirectory issue, not a failed run.
+Artifacts land in experiment subdirectories, not the parent folder. After training, look in `outputs/checkpoints/<experiment_name>/` (for example `fusion_research_v1/last.pt`). If `outputs/checkpoints/` looks empty, check the subdirectory before assuming the run failed.
 
 ## Dataset
 
@@ -108,7 +106,7 @@ Catalog (committed): `data/tic_training_catalog.csv`
 | 5092088 | 0 | stellar variability | poor detrend / variability |
 | 326919774 | 0 | false positive | background EB (TOI 1552) |
 | 209409435 | 0 | eclipsing triple | triply eclipsing triple |
-| 400799224 | 0 | dusty occultation | **no SPOC TESS data on MAST** (expected failure) |
+| 400799224 | 0 | dusty occultation | no SPOC TESS data on MAST (expected failure) |
 
 Live ingest: 9/10 TICs, 40 ML samples (20 label=1, 20 label=0, 8 stars after splits). Raw FITS/NPZ products are gitignored and regenerated with `exodet update`.
 
@@ -131,13 +129,13 @@ Fast path: flatten global/local/physics features and fit. Checkpoints are `model
 
 Branch embeddings (dim 64) go through cross-attention and gating, then a classification head (5 logits: transit, eclipsing_binary, variable_star, blend, noise) and a confidence head.
 
-Live training used binary BCE on planet vs rest (`trainer_output: binary_transit`), AdamW, cosine schedule, 15 epochs, batch size 4. Curriculum, class-imbalance reweighting, and augmentation were off: 40 samples is too small, and some augmenters had shape bugs.
+Live training used binary BCE on planet vs rest (`trainer_output: binary_transit`), AdamW, cosine schedule, 15 epochs, batch size 4. I left curriculum, class-imbalance reweighting, and augmentation off because 40 samples is too small and some augmenters had shape bugs.
 
 The code also has EMA and SWA checkpoint averaging, hard-example mining, and optional MC dropout, Grad-CAM, and integrated gradients at inference.
 
 ## What was actually run
 
-This was one controlled end-to-end session on real TESS data, not a survey paper:
+One controlled end-to-end session on real TESS data:
 
 1. Two-pass `exodet update` on `data/tics_positive.csv` (`default_label=1`) and `data/tics_negative.csv` (`default_label=0`).
 2. `exodet train -c configs/training_research.yaml` with fusion, 15 epochs, batch size 4, Apple MPS (~19 s).
@@ -156,7 +154,7 @@ This was one controlled end-to-end session on real TESS data, not a survey paper
 | Epochs | 15 |
 | Batch size | 4 |
 | Wall time | ~19 s |
-| Train loss | 0.79 → **0.10** |
+| Train loss | 0.79 → 0.10 |
 | Val loss | NaN (no val loop during this train run) |
 | Checkpoints | `last.pt`, `ema.pt`, `swa.pt` (~3 MB weights) |
 
@@ -179,7 +177,7 @@ Ground truth: false positive (background eclipsing binary).
 | Predicted class | `not_planet` |
 | Planet probability | 0.277 (threshold 0.5) |
 | Predicted label | 0 |
-| Correct? | **YES** |
+| Correct? | yes |
 | FP flags | secondary eclipse, V-shaped, sinusoidal, eclipsing binary |
 | BLS period (rank-1) | 1.336 d |
 | SDE | ~55 |
