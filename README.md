@@ -1,12 +1,10 @@
-# ExoDet — Exoplanet Detection from Photometric Light Curves
+# ExoDet: exoplanet detection from photometric light curves
 
-Config-driven Python pipeline for detecting transiting exoplanets in **NASA TESS** light curves. It covers download, preprocessing, Box Least Squares (BLS) candidate search, ML representations, training, scientific inference, and reports.
+A Python pipeline, driven by YAML configs, that looks for transiting exoplanets in NASA TESS light curves. It downloads photometry, preprocesses it, runs a Box Least Squares (BLS) search, builds ML representations, trains a classifier, and writes scientific reports.
 
-This repository is my solo research implementation of ExoDet. It was developed end to end: from the problem statement, through pipeline design and model choice, to a live run on real TESS SPOC PDCSAP data.
+This is my solo research copy of ExoDet. I built the stages from the problem statement through to a live run on real TESS SPOC PDCSAP data.
 
-**Status:** working research pipeline (not a scaffold). Concrete data sources, preprocessing, TCE search, Fusion CNN+Transformer training, inference, and reporting are implemented.
-
----
+Status: working research pipeline. Data sources, preprocessing, TCE search, Fusion CNN+Transformer training, inference, and reporting are implemented.
 
 ## Table of contents
 
@@ -25,13 +23,11 @@ This repository is my solo research implementation of ExoDet. It was developed e
 13. [Repository layout](#repository-layout)
 14. [License](#license)
 
----
-
 ## The problem
 
-A light curve is a time series of a star’s brightness. When a planet crosses in front of its host star, the flux drops periodically — a **transit**. Most periodic dips found by a blind search are **not** planets. Common impostors include background eclipsing binaries, stellar variability, instrumental systematics, and dusty occultations.
+A light curve is a time series of a star's brightness. When a planet crosses in front of its host, the flux drops on a regular period. That dip is a transit. Blind search still returns mostly non-planets: background eclipsing binaries, stellar variability, instrumental systematics, dusty occultations.
 
-The pipeline’s job is:
+What the pipeline does:
 
 1. Download real TESS photometry for a TIC (TESS Input Catalog) target.
 2. Clean and detrend the light curve.
@@ -39,28 +35,24 @@ The pipeline’s job is:
 4. Turn each peak into ML-ready views and physics features.
 5. Classify planet vs false positive, then write a scientific report.
 
----
-
 ## Ideation
 
-The starting point was a research question, not a model:
+Work started from a research question:
 
-> Can a single config-driven tool take a TIC ID, pull real NASA photometry, find transit-like signals, and score them with a hybrid neural network — without falling back to synthetic data?
+> Can a single config-driven tool take a TIC ID, pull real NASA photometry, find transit-like signals, and score them with a hybrid neural network, without falling back to synthetic data?
 
-Design constraints that followed from that:
+Constraints that followed:
 
-- **Real data only.** The live run uses TESS SPOC 2-minute PDCSAP flux. The `auto` download backend was rejected because it silently fell back to synthetic curves.
-- **Science before ML.** BLS period, epoch, duration, and SDE are first-class artifacts. The network does not replace the search; it vets candidates.
-- **Config-driven.** Every stage is YAML + `exodet` CLI. No hidden notebooks as the source of truth.
-- **Honest evaluation.** Small labeled catalogs are useful for proving the pipeline, not for claiming state-of-the-art planet recovery.
+- Real data only. The live run uses TESS SPOC 2-minute PDCSAP flux. The `auto` download backend was rejected because it silently fell back to synthetic curves.
+- Search first, then ML. BLS period, epoch, duration, and SDE stay first-class artifacts. The network vets candidates; it does not replace the search.
+- Config-driven. Every stage is YAML plus the `exodet` CLI. Notebooks are not the source of truth.
+- Small labeled catalogs are for proving the pipeline. They are not a basis for claiming state-of-the-art planet recovery.
 
-A 10-target catalog was chosen so labels were known in advance: confirmed planets / strong candidates vs documented false positives (instrumental, variables, background EB, triple star, dusty occultation).
-
----
+I picked 10 targets with known labels: confirmed planets and strong candidates on one side, documented false positives on the other (instrumental, variables, background EB, triple star, dusty occultation).
 
 ## Planning
 
-Work was sequenced as a pipeline, then executed in that order.
+Work was sequenced as a pipeline, then run in that order.
 
 | Phase | Goal | Outcome |
 | ----- | ---- | ------- |
@@ -84,8 +76,6 @@ TIC catalog
     → infer + report
 ```
 
----
-
 ## Software architecture
 
 ExoDet is a package (`src/exodet`) with a registry of pluggable components. YAML configs inherit from `configs/base.yaml` and can be overridden with `-o key=value`.
@@ -101,9 +91,7 @@ ExoDet is a package (`src/exodet`) with a registry of pluggable components. YAML
 | Report | `exodet report` | Per-candidate JSON / PDF / CSV / figures |
 | Benchmark | `exodet benchmark` | Baseline comparison (portable process metrics) |
 
-Artifacts are written under experiment subdirectories, not the parent folder. After training, look in `outputs/checkpoints/<experiment_name>/` (for example `fusion_research_v1/last.pt`). An empty-looking `outputs/checkpoints/` directory does **not** mean training failed.
-
----
+Artifacts land in experiment subdirectories, not the parent folder. After training, look in `outputs/checkpoints/<experiment_name>/` (for example `fusion_research_v1/last.pt`). If `outputs/checkpoints/` looks empty, that is usually the subdirectory issue, not a failed run.
 
 ## Dataset
 
@@ -122,9 +110,7 @@ Catalog (committed): `data/tic_training_catalog.csv`
 | 209409435 | 0 | eclipsing triple | triply eclipsing triple |
 | 400799224 | 0 | dusty occultation | **no SPOC TESS data on MAST** (expected failure) |
 
-Live ingest: **9/10 TICs**, **40 ML samples** (20 label=1, 20 label=0, 8 stars after splits). Raw FITS/NPZ products are gitignored and regenerated with `exodet update`.
-
----
+Live ingest: 9/10 TICs, 40 ML samples (20 label=1, 20 label=0, 8 stars after splits). Raw FITS/NPZ products are gitignored and regenerated with `exodet update`.
 
 ## Models
 
@@ -137,32 +123,28 @@ Fast path: flatten global/local/physics features and fit. Checkpoints are `model
 
 ### Fusion network (research model)
 
-`HybridExoplanetNetwork` — three branches fused by cross-attention:
+`HybridExoplanetNetwork` has three branches fused by cross-attention:
 
-1. **Local CNN** — 401-bin in-transit view. Convolution captures ingress/egress shape (box vs V-shape).
-2. **Global Transformer** — 2001-bin full-orbit view. Self-attention can see secondary eclipses near phase 0.5 and variability across the orbit.
-3. **Physics MLP** — 33 engineered features (period, depth, SNR/SDE, duration, …).
+1. Local CNN. 401-bin in-transit view. Convolution picks up ingress/egress shape (box vs V-shape).
+2. Global Transformer. 2001-bin full-orbit view. Self-attention can see secondary eclipses near phase 0.5 and variability across the orbit.
+3. Physics MLP. 33 engineered features (period, depth, SNR/SDE, duration, and related quantities).
 
-Fusion: branch embeddings (dim 64) → cross-attention + gating → classification head (5 logits: transit, eclipsing_binary, variable_star, blend, noise) and a confidence head.
+Branch embeddings (dim 64) go through cross-attention and gating, then a classification head (5 logits: transit, eclipsing_binary, variable_star, blend, noise) and a confidence head.
 
-**Live training used binary BCE** on planet vs rest (`trainer_output: binary_transit`), AdamW, cosine schedule, 15 epochs, batch size 4. Curriculum, class-imbalance reweighting, and augmentation were **off** because the 40-sample set is too small and some augmenters had shape bugs.
+Live training used binary BCE on planet vs rest (`trainer_output: binary_transit`), AdamW, cosine schedule, 15 epochs, batch size 4. Curriculum, class-imbalance reweighting, and augmentation were off: 40 samples is too small, and some augmenters had shape bugs.
 
-Research extras that exist in code: EMA and SWA checkpoint averaging, hard-example mining, optional MC dropout / Grad-CAM / integrated gradients at inference.
-
----
+The code also has EMA and SWA checkpoint averaging, hard-example mining, and optional MC dropout, Grad-CAM, and integrated gradients at inference.
 
 ## What was actually run
 
-Not a paper-scale survey. One controlled end-to-end session on real TESS data:
+This was one controlled end-to-end session on real TESS data, not a survey paper:
 
 1. Two-pass `exodet update` on `data/tics_positive.csv` (`default_label=1`) and `data/tics_negative.csv` (`default_label=0`).
 2. `exodet train -c configs/training_research.yaml` with fusion, 15 epochs, batch size 4, Apple MPS (~19 s).
 3. `exodet evaluate` on the test split.
 4. `exodet infer` + `exodet report` for candidate PDFs/JSON.
-5. Single-target inference on **TIC 326919774** (known background eclipsing binary) **without retraining**, using `fusion_research_v1/best.pt` and the existing feature scaler.
+5. Single-target inference on TIC 326919774 (known background eclipsing binary) without retraining, using `fusion_research_v1/best.pt` and the existing feature scaler.
 6. Cross-platform audit: `resource` / `sysctl` replaced with `psutil` so `exodet benchmark` imports on Windows.
-
----
 
 ## Results
 
@@ -186,11 +168,11 @@ Not a paper-scale survey. One controlled end-to-end session on real TESS data:
 | Calibration error | ~0.04 |
 | ROC-AUC | NaN |
 
-Accuracy 1.0 is **not** a discovery claim. The test split was tiny (10 samples, 2 stars, **all label=1**), so ROC-AUC is undefined and the number can come from memorizing star-level patterns.
+The 1.0 accuracy is on 10 samples from 2 stars, all label=1. ROC-AUC is undefined, and the model may have memorized star-level patterns.
 
 ### Single-target inference: TIC 326919774
 
-Ground truth: **false positive (background eclipsing binary)**.
+Ground truth: false positive (background eclipsing binary).
 
 | Field | Result |
 | ----- | ------ |
@@ -202,9 +184,7 @@ Ground truth: **false positive (background eclipsing binary)**.
 | BLS period (rank-1) | 1.336 d |
 | SDE | ~55 |
 
-All five BLS peaks scored below 0.5 planet probability (0.13–0.28). Grad-CAM and integrated gradients were saved; the attention heatmap path hits a known 0-d weight bug and was skipped.
-
----
+All five BLS peaks scored below 0.5 planet probability (0.13–0.28). Grad-CAM and integrated gradients were saved. The attention heatmap path hits a known 0-d weight bug and was skipped.
 
 ## Held-out inference example
 
@@ -223,19 +203,15 @@ exodet infer -c configs/report.yaml \
 
 Full co-researcher commands: `docs/CO_RESEARCHER_SETUP.txt`. Science/ML walkthrough: `docs/EXODET_RESEARCH_GUIDE.txt`. Portability notes: `docs/CROSS_PLATFORM_COMPATIBILITY.md`.
 
----
-
 ## Limitations
 
-- **Sample size:** 40 samples / ~8–9 stars is too small for a reliable deep model.
-- **Test design:** single-class test split → ROC-AUC undefined.
-- **Star-level labels:** every BLS peak on a star inherits the same 0/1 label.
-- **TIC 400799224:** no SPOC TESS light curve on MAST.
-- **Research knobs off** in the live run: augmentation, curriculum, imbalance.
-- **Attention explainability** can crash on this fusion layout; Grad-CAM / IG still run.
-- Trained weights and processed NPZs are **not** in git; they are regenerated locally.
-
----
+- Sample size: 40 samples / ~8–9 stars is too small for a reliable deep model.
+- Test design: single-class test split, so ROC-AUC is undefined.
+- Star-level labels: every BLS peak on a star inherits the same 0/1 label.
+- TIC 400799224: no SPOC TESS light curve on MAST.
+- Live run had augmentation, curriculum, and imbalance handling off.
+- Attention explainability can crash on this fusion layout; Grad-CAM and IG still run.
+- Trained weights and processed NPZs are not in git; they are regenerated locally.
 
 ## Installation
 
@@ -267,8 +243,6 @@ pytest -q
 ```
 
 `psutil` is a core dependency (process metrics on Windows/macOS/Linux). PyTorch is optional for fusion training; sklearn baselines run without it.
-
----
 
 ## Usage
 
@@ -302,8 +276,6 @@ exodet report -c configs/report.yaml -o report.include_explainability=false
 
 Other commands: `preprocess`, `tce`, `dataset`, `predict`, `catalog`, `benchmark`, `ablation`, `experiment`, `sweep`.
 
----
-
 ## Repository layout
 
 ```
@@ -316,8 +288,6 @@ src/exodet/       Package: CLI, update, tce, representation, models, training,
 tests/            pytest suite
 ```
 
----
-
 ## License
 
-MIT — see `LICENSE`.
+MIT. See `LICENSE`.
